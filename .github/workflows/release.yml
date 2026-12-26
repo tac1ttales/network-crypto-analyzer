@@ -1,8 +1,10 @@
-# Pushing a tag such as v0.2.0 builds the downloads and publishes them.
+# Publishing a release on GitHub builds the downloads and attaches them to it.
+# A manual run builds them without publishing, as a test.
 name: Release
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -42,6 +44,7 @@ jobs:
           path: nca-${{ matrix.name }}.zip
 
   publish:
+    if: github.event_name == 'release'
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -49,7 +52,7 @@ jobs:
         with:
           merge-multiple: true
       - run: sha256sum nca-*.zip | tee SHA256SUMS
-      - run: gh release create "$GITHUB_REF_NAME" nca-*.zip SHA256SUMS --title "$GITHUB_REF_NAME" --generate-notes
+      - run: gh release upload "$GITHUB_REF_NAME" nca-*.zip SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
