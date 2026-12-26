@@ -1,6 +1,12 @@
 #include "packet.hpp"
 
+#ifdef _WIN32
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
+#include <netinet/in.h>
+#endif
 
 #include <algorithm>
 
@@ -87,6 +93,8 @@ bool parse_transport(uint8_t protocol, ByteView addresses, ByteView segment, boo
         packet.transport = Transport::Tcp;
         packet.syn = flags & 0x02;
         packet.ack = flags & 0x10;
+        packet.fin = flags & 0x01;
+        packet.reset = flags & 0x04;
         packet.payload = segment.subspan(header_size);
         if (complete)
             packet.transport_checksum = check_transport(addresses, protocol, segment, 16);

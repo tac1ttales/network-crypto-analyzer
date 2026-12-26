@@ -3,6 +3,7 @@
 
 #include "packet.hpp"
 
+#include <list>
 #include <map>
 #include <optional>
 #include <string>
@@ -16,6 +17,9 @@ public:
     void add(uint32_t sequence, ByteView payload, size_t packet_number = 0);
 
     const Bytes& data() const { return data_; }
+    // Frees the memory and ignores any further data.
+    void discard();
+
     // The number of the packet that delivered this byte of data().
     size_t packet_at(size_t offset) const;
     // True if some bytes never showed up, or the stream was too long to keep.
@@ -34,13 +38,15 @@ private:
     std::map<uint64_t, Segment> waiting_; // segments after a gap, by stream offset
     size_t waiting_size_ = 0;
     bool dropped_ = false;
+    bool discarded_ = false;
 };
 
 struct Flow {
     Transport transport = Transport::None;
     std::string client, server;
     uint16_t client_port = 0, server_port = 0;
-    double start_time = 0;
+    double start_time = 0, last_time = 0;
+    bool closed = false; // either side ended the connection
     size_t first_packet = 0; // number in the capture
     size_t packets = 0;
     size_t payload_bytes = 0;
@@ -50,14 +56,20 @@ struct Flow {
 
     std::optional<uint32_t> client_syn;
     std::string name() const;
+    std::string key; // the same for both directions
 };
 
 class FlowTable {
 public:
-    void add(const Packet& packet);
-    const std::vector<Flow>& flows() const { return flows_; }
+    // Returns the connection that the packet belongs to, or nullptr if it has none.
+    // The pointer stays valid until the connection is removed.
+    Flow* add(const Packet& packet);
+    const std::list<Flow>& flows() const { return flows_; }
+
+    // Forgets connections with no packets since the given time.
+    void remove_idle(double since);
 
 private:
-    std::vector<Flow> flows_;
-    std::map<std::string, size_t> index_; // connection key -> position in flows_
+    std::list<Flow> flows_;
+    std::map<std::string, std::list<Flow>::iterator> index_; // by connection key
 };

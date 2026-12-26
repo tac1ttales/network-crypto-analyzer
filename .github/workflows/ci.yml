@@ -17,6 +17,7 @@ jobs:
       - run: cmake -B build -DSANITIZE=${{ matrix.sanitize }}
       - run: cmake --build build -j4
       - run: ctest --test-dir build --output-on-failure
+      - run: sudo python3 tests/live_test.py build/nca
 
   compare-with-wireshark:
     runs-on: ubuntu-24.04
@@ -33,3 +34,29 @@ jobs:
       - run: cmake -B build -DSANITIZE=ON -DFUZZ=ON -DCMAKE_CXX_COMPILER=clang++
       - run: cmake --build build --target nca_fuzz -j4
       - run: mkdir corpus && ./build/nca_fuzz -max_total_time=60 -max_len=16000 corpus samples
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-openssl
+      - shell: msys2 {0}
+        run: |
+          cmake -G Ninja -B build -DSTATIC=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+      # Live capture is not tested here, because it needs the Npcap driver.
+      - name: Run from plain PowerShell, as a user would
+        shell: pwsh
+        run: |
+          ./build/nca.exe analyze --brief samples/legacy.pcap
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $message = ./build/nca.exe devices 2>&1 | Out-String
+          echo $message
+          if ($message -notmatch "npcap.com") { exit 1 }
+          exit 0

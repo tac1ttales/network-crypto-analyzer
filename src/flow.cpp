@@ -21,7 +21,7 @@ void TcpStream::start_at(uint32_t first_sequence) {
 }
 
 void TcpStream::add(uint32_t sequence, ByteView payload, size_t packet_number) {
-    if (payload.empty()) return;
+    if (payload.empty() || discarded_) return;
     start_at(sequence); // capture began mid-connection, so there was no SYN
 
     // Sequence numbers wrap around at 2^32. The signed difference from the next
@@ -75,6 +75,11 @@ void TcpStream::append(uint64_t offset, ByteView payload, size_t packet_number) 
     data_.insert(data_.end(), payload.begin(), payload.end());
 }
 
+void TcpStream::discard() {
+    *this = TcpStream();
+    discarded_ = true;
+}
+
 size_t TcpStream::packet_at(size_t offset) const {
     auto after = packet_starts_.upper_bound(offset);
     return after == packet_starts_.begin() ? 0 : std::prev(after)->second;
@@ -84,8 +89,8 @@ std::string Flow::name() const {
     return endpoint(client, client_port) + " -> " + endpoint(server, server_port);
 }
 
-void FlowTable::add(const Packet& packet) {
-    if (packet.transport == Transport::None) return;
+Flow* FlowTable::add(const Packet& packet) {
+    if (packet.transport == Transport::None) return nullptr;
     std::string from = endpoint(packet.source, packet.source_port);
     std::string to = endpoint(packet.destination, packet.destination_port);
     std::string protocol = packet.transport == Transport::Tcp ? "tcp " : "udp ";
@@ -98,7 +103,7 @@ void FlowTable::add(const Packet& packet) {
     if (!is_new && opening) {
         // The same ports with a different starting number is a new connection.
         // The same number is only a retransmitted SYN.
-        const Flow& previous = flows_[found->second];
+        const Flow& previous = *found->second;
         is_new = previous.client_syn != packet.sequence;
     }
     if (is_new) {
@@ -114,17 +119,20 @@ void FlowTable::add(const Packet& packet) {
         flow.client_port = reply ? packet.destination_port : packet.source_port;
         flow.server_port = reply ? packet.source_port : packet.destination_port;
         if (opening) flow.client_syn = packet.sequence;
-        index_[key] = flows_.size();
+        flow.key = key;
         flows_.push_back(std::move(flow));
+        index_[key] = std::prev(flows_.end());
     }
 
-    Flow& flow = flows_[index_[key]];
+    Flow& flow = *index_[key];
+    flow.last_time = packet.timestamp;
+    if (packet.fin || packet.reset) flow.closed = true;
     flow.packets++;
     flow.payload_bytes += packet.payload.size();
     if (packet.transport == Transport::Udp) {
         if (flow.first_datagram.empty())
             flow.first_datagram.assign(packet.payload.begin(), packet.payload.end());
-        return;
+        return &flow;
     }
     bool from_client = packet.source == flow.client && packet.source_port == flow.client_port;
     TcpStream& stream = from_client ? flow.from_client : flow.from_server;
@@ -132,4 +140,18 @@ void FlowTable::add(const Packet& packet) {
     uint32_t data_sequence = packet.sequence + (packet.syn ? 1 : 0);
     if (packet.syn) stream.start_at(data_sequence);
     stream.add(data_sequence, packet.payload, packet.number);
+    return &flow;
+}
+
+void FlowTable::remove_idle(double since) {
+    for (auto flow = flows_.begin(); flow != flows_.end();) {
+        if (flow->last_time >= since) {
+            ++flow;
+            continue;
+        }
+        auto indexed = index_.find(flow->key);
+        // A newer connection may have taken over the same key.
+        if (indexed != index_.end() && indexed->second == flow) index_.erase(indexed);
+        flow = flows_.erase(flow);
+    }
 }

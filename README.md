@@ -1,11 +1,12 @@
 # Network and Crypto Analyzer
 
-Reads a packet capture and tells you, in plain English, which connections are unencrypted or
+Watches your network traffic live, or reads a saved capture, and tells you in plain English which connections are unencrypted or
 weakly encrypted, which packet to look at in Wireshark, why it matters and how to fix it.
 
 It is made for people learning network security: Wireshark shows you thousands of packets, and
-this points at the ones that matter. It is written in C++20 with its own packet parser. The only
-library is OpenSSL, for hashing, certificates and the cipher benchmark.
+this points at the ones that matter. It is written in C++20 with its own packet parser. It uses
+OpenSSL for hashing, certificates and the cipher benchmark, and libpcap or Npcap to receive live
+packets.
 
 ```
 $ nca analyze samples/cleartext.pcap
@@ -20,21 +21,51 @@ $ nca analyze samples/cleartext.pcap
 
 (Shortened.) Passwords are located but never printed.
 
-## Build and run
+## Download
+
+Get the file for your system from the [releases page](../../releases/latest) and unzip it.
+
+**Windows:** for live capture, first install [Npcap](https://npcap.com), a free driver that
+Wireshark also uses. If you have Wireshark, you probably have it. Then open a terminal in the
+unzipped folder:
+
+```
+.\nca.exe live
+```
+
+Windows may warn that the program is from an unknown publisher, because it is not signed.
+
+**Mac and Linux:** live capture needs admin rights.
+
+```
+sudo ./nca live
+```
+
+On a Mac, first run `xattr -d com.apple.quarantine nca`, because the program is not signed.
+On Linux, install libpcap if it is missing: `sudo apt install libpcap0.8`.
+
+No driver or admin rights are needed to try the samples: `nca analyze samples/legacy.pcap`.
+
+## Use
+
+- `nca live` shows packets as they pass and warns about problems as they happen. It only sees
+  traffic to and from your own computer. Ctrl+C stops it. Add `--quiet` for warnings only.
+- `nca devices` lists network devices, in case `live` picks the wrong one: `nca live --device 2`.
+- `nca analyze <file>` reads a `.pcap` or `.pcapng` file. Add `--brief` to leave out the
+  explanations, `--json` for machine-readable output, or `--fail-on high` to exit with status 2
+  when something serious is found.
+- `nca bench` measures what encryption costs on your computer.
+
+Only capture traffic on networks you own or have permission to monitor.
+
+## Build from source
 
 Needs CMake, a C++20 compiler and OpenSSL 3. On Ubuntu:
 
 ```
 sudo apt install build-essential cmake libssl-dev
 cmake -B build && cmake --build build
-./build/nca analyze samples/legacy.pcap
-./build/nca bench
 ```
-
-`analyze` accepts `.pcap` and `.pcapng`. Add `--brief` to leave out the explanations, `--json` for
-machine-readable output, or `--fail-on high` to exit with status 2 when something serious is found.
-
-Only capture traffic on networks you own or have permission to monitor.
 
 ## What it checks
 
@@ -50,13 +81,18 @@ Only capture traffic on networks you own or have permission to monitor.
 ## How it works
 
 ```
-capture file -> packets -> connections -> TLS or plain text -> findings -> report
- capture.cpp   packet.cpp    flow.cpp    tls.cpp, cleartext.cpp  analyzer.cpp  report.cpp
+file: capture.cpp ------+                                                 +-> analyzer.cpp, report.cpp
+                        +-> packet.cpp -> flow.cpp -> checks.cpp ---------+
+live: pcap_library.cpp -+   (headers)     (connections)  (tls, cleartext, +-> live_analyzer.cpp, live.cpp
+                                                          certificate)
 ```
 
 - **Untrusted input.** All parsing goes through one bounds-checked reader (`bytes.hpp`), so a
   malformed length field cannot cause an out-of-bounds read. Stream sizes are capped, and text
   from the capture is cleaned before it reaches the terminal.
+- **Live analysis** judges connections before they are over. Logins are reported at once, but
+  "not encrypted" waits two seconds, because mail connections start in plain text and then switch
+  to TLS. Only the first 64 KB of each connection is kept, so memory stays bounded.
 - **TCP reassembly** handles late, repeated and overlapping segments, and sequence number
   wraparound. Packets with bad checksums are left out, as a real receiver would do.
 - **Checksum offload** is told apart from corruption. When the network card is due to fill in the
@@ -65,6 +101,7 @@ capture file -> packets -> connections -> TLS or plain text -> findings -> repor
 ## Testing
 
 - `ctest --test-dir build` runs the unit tests, and the samples end to end.
+- `sudo python3 tests/live_test.py build/nca` logs in to a test server while `nca live` watches.
 - `tests/compare_with_tshark.py build/nca samples/*` checks packets, connections, cipher suites,
   host names and checksums against Wireshark's own engine, and every name in the cipher table.
 - `-DSANITIZE=ON` builds with AddressSanitizer and UBSan. `-DFUZZ=ON` (clang) builds a libFuzzer
@@ -79,6 +116,9 @@ network with Linux namespaces and runs good and bad servers on it. The accounts 
   records belong to the handshake, so the overhead shown is a minimum. The same goes for CBC
   padding.
 - Fragmented IP packets are counted but not put back together. QUIC (HTTP/3) is not decoded.
+- Live mode misses a login sent after the first 64 KB of a connection. In very fast bursts it can
+  miss packets, and says how many.
+- Live capture on Windows is not covered by the automated tests, which have no Npcap driver.
 - Telnet is reported, but its login is not singled out.
 - A clean report means none of these checks fired. It does not prove that a network is secure.
 

@@ -5,6 +5,7 @@
 #include "cleartext.hpp"
 #include "explain.hpp"
 #include "flow.hpp"
+#include "live_analyzer.hpp"
 #include "packet.hpp"
 #include "report.hpp"
 #include "tls.hpp"
@@ -275,9 +276,9 @@ void test_flow_direction_and_port_reuse() {
         table.add(p);
     }
     CHECK(table.flows().size() == 2);
-    CHECK(table.flows()[0].name() == "10.0.0.2:50000 -> 10.0.0.1:443");
-    CHECK(to_text(table.flows()[0].from_client.data()) == "one");
-    CHECK(to_text(table.flows()[1].from_client.data()) == "two");
+    CHECK(table.flows().front().name() == "10.0.0.2:50000 -> 10.0.0.1:443");
+    CHECK(to_text(table.flows().front().from_client.data()) == "one");
+    CHECK(to_text(table.flows().back().from_client.data()) == "two");
 }
 
 void test_tls_message_split_across_records() {
@@ -387,6 +388,60 @@ void test_output_is_safe_to_print() {
     CHECK(json.str().find("evil\\u001b[2J\\\"\\u000a") != std::string::npos);
 }
 
+// Feeds packets to the live analyzer and returns the codes it warned about.
+struct LiveRun {
+    LiveAnalyzer analyzer;
+    std::vector<std::string> codes;
+
+    void add(const Bytes& frame, double time) {
+        RawPacket r = raw(frame);
+        r.timestamp = time;
+        Packet packet;
+        ParseStatus status;
+        for (const Finding& f : analyzer.add(r, packet, status)) codes.push_back(f.code);
+    }
+    void tick(double time) {
+        for (const Finding& f : analyzer.tick(time)) codes.push_back(f.code);
+    }
+};
+
+void test_live_warns_at_once_about_logins() {
+    LiveRun run;
+    run.add(tcp_packet(bytes("220 hi\r\n"), {.destination_port = 21, .from_server = true}), 100);
+    run.add(tcp_packet(bytes("USER bob\r\nPA"), {.destination_port = 21}), 100.1);
+    CHECK(run.codes.empty());
+    run.add(tcp_packet(bytes("SS x\r\n"), {.destination_port = 21, .sequence = 1012}), 100.2);
+    CHECK(run.codes == std::vector<std::string>{"CLEARTEXT-LOGIN"});
+    run.add(tcp_packet(bytes("QUIT\r\n"), {.destination_port = 21, .sequence = 1018}), 100.3);
+    CHECK(run.codes.size() == 1); // not repeated
+}
+
+void test_live_waits_for_starttls() {
+    LiveRun upgrades, stays_plain;
+    TcpOptions from_server = {.destination_port = 25, .from_server = true};
+    for (LiveRun* run : {&upgrades, &stays_plain})
+        run->add(tcp_packet(bytes("220 mail\r\n"), from_server), 100);
+    from_server.sequence += 10;
+    upgrades.add(tcp_packet(tls_record(22, server_hello(0x0303, 0xC02F)), from_server), 100.5);
+    for (LiveRun* run : {&upgrades, &stays_plain}) {
+        run->tick(101);
+        CHECK(run->codes.empty()); // too early to say
+        run->tick(103);
+    }
+    CHECK(upgrades.codes.empty());
+    CHECK(stays_plain.codes == std::vector<std::string>{"CLEARTEXT-PROTOCOL"});
+}
+
+void test_live_forgets_old_connections() {
+    LiveRun run;
+    for (uint16_t port = 1; port <= 500; port++)
+        run.add(tcp_packet(bytes("x"), {.source_port = port}), 100);
+    CHECK(run.analyzer.active_connections() == 500);
+    run.add(tcp_packet(bytes("x"), {.source_port = 9999}), 250);
+    run.tick(250);
+    CHECK(run.analyzer.active_connections() == 1 && run.analyzer.connections() == 501);
+}
+
 Report sample(const std::string& name) { return analyze(read_file(SAMPLES "/" + name)); }
 
 void test_samples() {
@@ -416,6 +471,25 @@ void test_samples() {
             CHECK(!explain(finding.code).why.empty());
             CHECK(finding.packet > 0 && finding.packet <= report->packets);
         }
+    }
+}
+
+// Packet by packet, the live analyzer must reach the same verdicts as the one that
+// sees the whole file at once.
+void test_live_agrees_with_file_analysis() {
+    for (const char* name : {"modern.pcap", "legacy.pcap", "cleartext.pcap", "starttls.pcapng"}) {
+        LiveAnalyzer live;
+        std::multiset<std::string> from_live, from_file;
+        double last = 0;
+        for (const RawPacket& r : parse_capture(read_file(SAMPLES "/" + std::string(name))).packets) {
+            Packet packet;
+            ParseStatus status;
+            for (const Finding& f : live.add(r, packet, status)) from_live.insert(f.flow + f.detail);
+            last = r.timestamp;
+        }
+        for (const Finding& f : live.tick(last + 5)) from_live.insert(f.flow + f.detail);
+        for (const Finding& f : sample(name).findings) from_file.insert(f.flow + f.detail);
+        CHECK(from_live == from_file);
     }
 }
 
@@ -450,7 +524,11 @@ int main() {
     RUN(test_damaged_capture_keeps_good_packets);
     RUN(test_seal_and_open);
     RUN(test_output_is_safe_to_print);
+    RUN(test_live_warns_at_once_about_logins);
+    RUN(test_live_waits_for_starttls);
+    RUN(test_live_forgets_old_connections);
     RUN(test_samples);
+    RUN(test_live_agrees_with_file_analysis);
     RUN(test_every_cipher_finding_is_explained);
     std::cout << count << " tests, " << failures << " failed checks\n";
     return failures ? 1 : 0;

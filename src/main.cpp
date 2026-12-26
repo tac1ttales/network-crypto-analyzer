@@ -1,7 +1,9 @@
 #include "analyzer.hpp"
 #include "benchmark.hpp"
+#include "live.hpp"
 #include "report.hpp"
 
+#include <cstdlib>
 #include <exception>
 #include <iostream>
 #include <optional>
@@ -13,6 +15,8 @@ namespace {
 constexpr const char* kUsage =
     "Usage:\n"
     "  nca analyze <capture> [--brief | --json] [--fail-on <severity>]\n"
+    "  nca live [--device <number or name>] [--quiet] [--seconds <n>]\n"
+    "  nca devices\n"
     "  nca bench\n"
     "\n"
     "analyze reads a .pcap or .pcapng file and reports weak or missing encryption,\n"
@@ -20,6 +24,10 @@ constexpr const char* kUsage =
     "  --brief    leave out the explanations\n"
     "  --json     machine-readable output\n"
     "  --fail-on  exit with status 2 if a finding is at least this severe\n"
+    "live does the same for this computer's own traffic, as it happens. Ctrl+C stops it.\n"
+    "It only needs a device if it picks the wrong one: \"nca devices\" lists them.\n"
+    "  --quiet    show only warnings, not every packet\n"
+    "  --seconds  stop after this long\n"
     "bench measures the speed and size cost of common ciphers on this machine.\n"
     "\n"
     "Severities: info, low, medium, high, critical.\n"
@@ -46,6 +54,29 @@ int run(const std::vector<std::string>& args) {
     if (args[0] == "bench") {
         if (args.size() > 1) return usage_error("bench takes no options");
         run_benchmark(std::cout);
+        return 0;
+    }
+    if (args[0] == "devices") {
+        if (args.size() > 1) return usage_error("devices takes no options");
+        list_devices(std::cout);
+        return 0;
+    }
+    if (args[0] == "live") {
+        LiveOptions options;
+        for (size_t i = 1; i < args.size(); i++) {
+            bool has_value = i + 1 < args.size();
+            if (args[i] == "--quiet") {
+                options.quiet = true;
+            } else if (args[i] == "--device" && has_value) {
+                options.device = args[++i];
+            } else if (args[i] == "--seconds" && has_value) {
+                options.seconds = std::atoi(args[++i].c_str());
+                if (options.seconds <= 0) return usage_error("--seconds needs a whole number");
+            } else {
+                return usage_error("unexpected argument " + args[i]);
+            }
+        }
+        run_live(std::cout, options);
         return 0;
     }
     if (args[0] != "analyze") return usage_error("unknown command " + args[0]);

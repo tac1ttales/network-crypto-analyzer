@@ -11,14 +11,6 @@
 
 namespace {
 
-// Text from a capture, such as a server name, was chosen by a stranger. Printed
-// as is, control characters in it could rewrite the analyst's terminal.
-std::string printable(std::string_view text) {
-    std::string safe;
-    for (unsigned char c : text) safe += c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '?';
-    return safe;
-}
-
 // Not called "quoted": for std::string arguments the compiler would silently prefer
 // std::quoted, which does not escape control characters.
 std::string json_string(std::string_view text) {
@@ -67,6 +59,18 @@ void print_location(std::ostream& out, const Finding& finding) {
 
 } // namespace
 
+std::string printable(std::string_view text) {
+    std::string safe;
+    for (unsigned char c : text) safe += c >= 0x20 && c < 0x7f ? static_cast<char>(c) : '?';
+    return safe;
+}
+
+void print_explanation(std::ostream& out, const std::string& code) {
+    Explanation text = explain(code);
+    print_wrapped(out, "Why it matters: ", text.why);
+    print_wrapped(out, "How to fix it:  ", text.fix);
+}
+
 void print_text(std::ostream& out, const Report& report, Style style) {
     out << std::fixed << std::setprecision(1);
     out << "Capture   " << report.packets << " packets over " << std::setprecision(3) << report.duration << std::setprecision(1) << " s\n"
@@ -104,11 +108,8 @@ void print_text(std::ostream& out, const Report& report, Style style) {
         out << "  [" << severity_name(group[0]->severity) << "] " << group[0]->code << "  "
             << group[0]->detail << "\n";
         // Two findings can share an explanation, for example two kinds of login.
-        if (style == Style::Explained && explained.insert(group[0]->code).second) {
-            Explanation text = explain(group[0]->code);
-            print_wrapped(out, "Why it matters: ", text.why);
-            print_wrapped(out, "How to fix it:  ", text.fix);
-        }
+        if (style == Style::Explained && explained.insert(group[0]->code).second)
+            print_explanation(out, group[0]->code);
         constexpr size_t kShown = 5;
         for (size_t i = 0; i < group.size() && i < kShown; i++)
             print_location(out, *group[i]);

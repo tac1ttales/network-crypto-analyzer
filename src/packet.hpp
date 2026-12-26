@@ -24,7 +24,7 @@ struct Packet {
     bool fragment = false;
 
     uint32_t sequence = 0; // TCP only
-    bool syn = false, ack = false;
+    bool syn = false, ack = false, fin = false, reset = false;
 
     Checksum ip_checksum = Checksum::NotChecked;
     Checksum transport_checksum = Checksum::NotChecked;
