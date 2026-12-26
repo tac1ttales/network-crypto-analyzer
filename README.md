@@ -119,7 +119,6 @@ network with Linux namespaces and runs good and bad servers on it. The accounts 
 - Live mode misses a login sent after the first 64 KB of a connection. In very fast bursts it can
   miss packets, and says how many.
 - Live capture on Windows is not covered by the automated tests, which have no Npcap driver.
-- Telnet is reported, but its login is not singled out.
 - A clean report means none of these checks fired. It does not prove that a network is secure.
 
 ## Background

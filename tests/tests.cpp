@@ -345,6 +345,22 @@ void test_cleartext_logins() {
     CHECK(detect_cleartext_udp(snmp, 161)->login_at);
 }
 
+void test_telnet_login() {
+    TcpStream client, server;
+    client.add(0, bytes("\xff\xfd\x01"), 1);
+    server.add(0, bytes("\xff\xfb\x01login: "), 2);
+    client.add(3, bytes("bob\r\n"), 3);
+    CHECK(!find_telnet_login(client, server)); // only the user name so far
+    server.add(10, bytes("Password: "), 4);
+    CHECK(!find_telnet_login(client, server)); // not typed yet
+    client.add(8, bytes("\xff\xfe\x05"), 5);   // a command, not typing
+    CHECK(!find_telnet_login(client, server));
+    client.add(11, bytes("s"), 6); // real Telnet sends each key as it is pressed
+    client.add(12, bytes("3"), 7);
+    CHECK(find_telnet_login(client, server) == 11u);
+    CHECK(client.packet_at(11) == 6);
+}
+
 void test_corrupt_packets_are_reported_and_ignored() {
     Bytes bad = tcp_packet(bytes("USER bob\r\nPASS x\r\n"), {.destination_port = 21});
     bad.back() ^= 1;
@@ -463,7 +479,7 @@ void test_samples() {
     Report cleartext = sample("cleartext.pcap");
     CHECK(cleartext.flows.size() == 4);
     CHECK(std::count_if(cleartext.findings.begin(), cleartext.findings.end(),
-                        [](const Finding& f) { return f.code == "CLEARTEXT-LOGIN"; }) == 2);
+                        [](const Finding& f) { return f.code == "CLEARTEXT-LOGIN"; }) == 3);
 
     Report starttls = sample("starttls.pcapng");
     CHECK(starttls.flows.size() == 1 && starttls.flows[0].protocol == "SMTP + TLS 1.2");
@@ -524,6 +540,7 @@ int main() {
     RUN(test_cipher_ratings);
     RUN(test_record_expansion);
     RUN(test_cleartext_logins);
+    RUN(test_telnet_login);
     RUN(test_corrupt_packets_are_reported_and_ignored);
     RUN(test_damaged_capture_keeps_good_packets);
     RUN(test_seal_and_open);

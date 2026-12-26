@@ -36,6 +36,8 @@ public:
             ByteView client_plain = client.first(client_tls.value_or(is_tls ? 0 : client.size()));
             ByteView server_plain = server.first(server_tls.value_or(is_tls ? 0 : server.size()));
             cleartext = detect_cleartext_tcp(client_plain, server_plain, flow.server_port);
+            if (cleartext && cleartext->name == "Telnet")
+                cleartext->login_at = find_telnet_login(flow.from_client, flow.from_server);
             if (cleartext && is_tls) {
                 summary.protocol = cleartext->name + " + " + summary.protocol;
                 if (!cleartext->login_at) cleartext.reset(); // it did upgrade

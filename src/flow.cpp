@@ -85,6 +85,12 @@ size_t TcpStream::packet_at(size_t offset) const {
     return after == packet_starts_.begin() ? 0 : std::prev(after)->second;
 }
 
+std::optional<size_t> TcpStream::first_offset_after(size_t packet_number) const {
+    for (const auto& [offset, number] : packet_starts_)
+        if (number > packet_number) return offset;
+    return std::nullopt;
+}
+
 std::string Flow::name() const {
     return endpoint(client, client_port) + " -> " + endpoint(server, server_port);
 }

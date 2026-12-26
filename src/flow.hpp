@@ -22,6 +22,9 @@ public:
 
     // The number of the packet that delivered this byte of data().
     size_t packet_at(size_t offset) const;
+
+    // Where the data that arrived after the given packet begins.
+    std::optional<size_t> first_offset_after(size_t packet_number) const;
     // True if some bytes never showed up, or the stream was too long to keep.
     bool incomplete() const { return !waiting_.empty() || dropped_; }
 
