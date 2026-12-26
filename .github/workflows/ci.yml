@@ -1,0 +1,35 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        sanitize: ["OFF", "ON"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DSANITIZE=${{ matrix.sanitize }}
+      - run: cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure
+
+  compare-with-wireshark:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y tshark
+      - run: cmake -B build && cmake --build build -j4
+      - run: python3 tests/compare_with_tshark.py build/nca samples/*
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -B build -DSANITIZE=ON -DFUZZ=ON -DCMAKE_CXX_COMPILER=clang++
+      - run: cmake --build build --target nca_fuzz -j4
+      - run: mkdir corpus && ./build/nca_fuzz -max_total_time=60 -max_len=16000 corpus samples
