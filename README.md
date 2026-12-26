@@ -67,6 +67,14 @@ sudo apt install build-essential cmake libssl-dev
 cmake -B build && cmake --build build
 ```
 
+On Windows, install [MSYS2](https://www.msys2.org), open its **UCRT64** terminal, go to the
+project folder, and run:
+
+```
+pacman -S mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,openssl}
+cmake -G Ninja -B build -DSTATIC=ON && cmake --build build
+```
+
 ## What it checks
 
 | Area | Checks |
