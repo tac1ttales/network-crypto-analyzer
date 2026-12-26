@@ -33,7 +33,7 @@ target_include_directories(nca_core PUBLIC src)
 target_link_libraries(nca_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})
 if(WIN32)
   target_compile_definitions(nca_core PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
-  target_link_libraries(nca_core PUBLIC ws2_32 crypt32)
+  target_link_libraries(nca_core PUBLIC ws2_32 crypt32 bcrypt)
 endif()
 
 add_executable(nca src/main.cpp)
