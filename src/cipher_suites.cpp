@@ -38,8 +38,12 @@ const std::map<uint16_t, std::string_view> kSuites = {
     {0x003B, "TLS_RSA_WITH_NULL_SHA256"},
     {0x003C, "TLS_RSA_WITH_AES_128_CBC_SHA256"},
     {0x003D, "TLS_RSA_WITH_AES_256_CBC_SHA256"},
+    {0x0041, "TLS_RSA_WITH_CAMELLIA_128_CBC_SHA"},
+    {0x0045, "TLS_DHE_RSA_WITH_CAMELLIA_128_CBC_SHA"},
     {0x0067, "TLS_DHE_RSA_WITH_AES_128_CBC_SHA256"},
     {0x006B, "TLS_DHE_RSA_WITH_AES_256_CBC_SHA256"},
+    {0x0084, "TLS_RSA_WITH_CAMELLIA_256_CBC_SHA"},
+    {0x0088, "TLS_DHE_RSA_WITH_CAMELLIA_256_CBC_SHA"},
     {0x009C, "TLS_RSA_WITH_AES_128_GCM_SHA256"},
     {0x009D, "TLS_RSA_WITH_AES_256_GCM_SHA384"},
     {0x009E, "TLS_DHE_RSA_WITH_AES_128_GCM_SHA256"},
@@ -164,7 +168,8 @@ size_t record_expansion(uint16_t suite, uint16_t version) {
                  : name.ends_with("_SHA384") ? 48
                                              : 0;
     if (!contains(name, "_CBC_")) return mac; // RC4 and NULL
-    size_t block = contains(name, "AES") ? 16 : 8;
+    // DES, 3DES and RC2 use 8-byte blocks. AES and Camellia use 16.
+    size_t block = contains(name, "DES") || contains(name, "RC2") ? 8 : 16;
     size_t iv = version >= 0x0302 ? block : 0; // TLS 1.0 reuses the previous block
     return iv + mac + 1;
 }

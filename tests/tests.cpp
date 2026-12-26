@@ -314,6 +314,8 @@ void test_cipher_ratings() {
     CHECK(worst(0x003B) == Severity::Critical); // NULL
     CHECK(worst(0x0034) == Severity::Critical); // anonymous
     CHECK(worst(0x0003) == Severity::Critical); // export
+    CHECK(worst(0x0045) == Severity::Low);      // Camellia, temporary keys
+    CHECK(worst(0x0041) == Severity::Medium);   // Camellia, RSA key exchange
     CHECK(is_signalling_value(0x1A1A) && !is_signalling_value(0x1301));
 }
 
@@ -323,6 +325,8 @@ void test_record_expansion() {
     CHECK(record_expansion(0xCCA8, 0x0303) == 16); // tag
     CHECK(record_expansion(0x002F, 0x0303) == 37); // IV, SHA-1 MAC, padding
     CHECK(record_expansion(0x002F, 0x0301) == 21); // no IV in TLS 1.0
+    CHECK(record_expansion(0x0041, 0x0303) == 37); // Camellia blocks are as big as AES
+    CHECK(record_expansion(0x000A, 0x0303) == 29); // 3DES blocks are half the size
 }
 
 void test_cleartext_logins() {
