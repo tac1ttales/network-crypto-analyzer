@@ -27,7 +27,7 @@ endif()
 add_library(nca_core
   src/analyzer.cpp src/benchmark.cpp src/capture.cpp src/certificate.cpp src/checks.cpp
   src/cipher_suites.cpp src/cleartext.cpp src/explain.cpp src/flow.cpp src/live.cpp src/live_analyzer.cpp src/packet.cpp
-  src/pcap_library.cpp
+  src/pcap_library.cpp src/reassembly.cpp
   src/report.cpp src/tls.cpp)
 target_include_directories(nca_core PUBLIC src)
 target_link_libraries(nca_core PUBLIC OpenSSL::Crypto ${CMAKE_DL_LIBS})

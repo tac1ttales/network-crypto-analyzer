@@ -6,6 +6,7 @@ namespace {
 
 // Handshakes and logins happen at the start, so that is all that is kept.
 constexpr size_t kInterestingBytes = 64 * 1024;
+constexpr size_t kGiveUpBytes = 1024 * 1024;
 // How long a connection gets to switch to TLS before it counts as unencrypted.
 constexpr double kPatience = 2.0;
 constexpr double kIdleLimit = 120.0;
@@ -18,16 +19,26 @@ std::vector<Finding> LiveAnalyzer::add(const RawPacket& raw, Packet& packet, Par
     packet = Packet{};
     packet.number = ++packets_;
     status = parse_packet(raw, packet);
-    if (status != ParseStatus::Ok || packet.ip_checksum == Checksum::Invalid ||
-        packet.transport_checksum == Checksum::Invalid)
-        return {};
+    if (status != ParseStatus::Ok || packet.ip_checksum == Checksum::Invalid) return {};
+
+    if (std::optional<RawPacket> whole = reassembler_.add(packet)) {
+        Packet rebuilt; // `packet` stays the fragment, because that is what arrived
+        rebuilt.number = packet.number;
+        if (parse_packet(*whole, rebuilt) != ParseStatus::Ok) return {};
+        return add_to_flow(rebuilt);
+    }
+    return add_to_flow(packet);
+}
+
+std::vector<Finding> LiveAnalyzer::add_to_flow(const Packet& packet) {
+    if (packet.transport_checksum == Checksum::Invalid) return {};
 
     size_t before = table_.flows().size();
     Flow* flow = table_.add(packet);
     if (!flow) return {};
     if (table_.flows().size() > before) connections_++;
     if (packet.payload.empty() && !flow->closed) return {};
-    return judge(*flow, raw.timestamp);
+    return judge(*flow, packet.timestamp);
 }
 
 std::vector<Finding> LiveAnalyzer::judge(Flow& flow, double now) {
@@ -50,7 +61,9 @@ std::vector<Finding> LiveAnalyzer::judge(Flow& flow, double now) {
                               std::to_string(flow.server_port);
         if (reported_.insert(problem).second) fresh.push_back(std::move(finding));
     }
-    if (kept > kInterestingBytes || flow.transport == Transport::Udp) {
+    // If a packet was lost, `kept` stops growing. The total still says when to give up.
+    if (kept > kInterestingBytes || flow.payload_bytes > kGiveUpBytes ||
+        flow.transport == Transport::Udp) {
         state.finished = true;
         flow.from_client.discard();
         flow.from_server.discard();

@@ -2,6 +2,8 @@
 # Builds a private two-machine network inside this computer, runs good and bad
 # services on it, and records the traffic to samples/. Nothing leaves the machine.
 #
+# Usage: lab/make_captures.sh [name...]     (default: all of them)
+#
 # Needs root, for network namespaces. Packages on Debian or Ubuntu:
 #   iproute2 ethtool tcpdump openssl python3 wireshark-common
 set -euo pipefail
@@ -94,11 +96,18 @@ legacy() {
     tls_get 4432 shop.lab.test -tls1_2 -cipher 'NULL-SHA256:AES128-SHA:@SECLEVEL=0'
     tls_get 4433 shop.lab.test -tls1_2
 }
-record modern modern
-record legacy legacy
-record cleartext on_client python3 services.py cleartext "$server"
-record starttls on_client python3 services.py starttls "$server"
-# Wireshark saves pcapng by default, so one sample uses it.
-editcap -F pcapng "$out/starttls.pcap" "$out/starttls.pcapng"
-rm "$out/starttls.pcap"
+wanted=("$@")
+[ $# -gt 0 ] || wanted=(modern legacy cleartext starttls fragments)
+for name in "${wanted[@]}"; do
+    case "$name" in
+        modern | legacy) record "$name" "$name" ;;
+        cleartext | starttls | fragments)
+            record "$name" on_client python3 services.py "$name" "$server" ;;
+        *) echo "unknown capture $name" >&2; exit 1 ;;
+    esac
+done
+if [ -f "$out/starttls.pcap" ]; then # Wireshark saves pcapng, so one sample uses it
+    editcap -F pcapng "$out/starttls.pcap" "$out/starttls.pcapng"
+    rm "$out/starttls.pcap"
+fi
 ls -l "$out"

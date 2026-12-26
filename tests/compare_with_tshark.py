@@ -46,14 +46,18 @@ def compare(nca, capture, names):
     hosts = tshark(capture, "tls.handshake.type == 1", "tls.handshake.extensions_server_name")
     streams = {row[0] for row in tshark(capture, "tcp", "tcp.stream")}
     streams |= {"udp" + row[0] for row in tshark(capture, "udp", "udp.stream")}
-    good = tshark(capture, "tcp.checksum.status == 1 || udp.checksum.status == 1", "frame.number")
+    good = [tshark(capture, f"{protocol}.checksum.status == 1", "frame.number")
+            for protocol in ("ip", "tcp", "udp")]
+    rebuilt = tshark(capture, "ip.reassembled_in || ip.fragments", "ip.id")
     return all([
         check("packets", ours["packets"], len(tshark(capture, "frame", "frame.number"))),
         check("connections", len(ours["flows"]), len(streams)),
         check("cipher suites", [flow["cipher_suite"] for flow in tls],
               [names[int(row[0], 0)] for row in hellos]),
         check("host names", [flow["server_name"] for flow in tls], [row[0] for row in hosts]),
-        check("valid checksums (IP + TCP/UDP)", ours["checksums"]["valid"], 2 * len(good)),
+        check("valid checksums (IP + TCP/UDP)", ours["checksums"]["valid"],
+              sum(map(len, good))),
+        check("packets rebuilt from fragments", ours["reassembled"], len({r[0] for r in rebuilt})),
     ])
 
 

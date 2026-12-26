@@ -1,6 +1,7 @@
 #include "analyzer.hpp"
 
 #include "packet.hpp"
+#include "reassembly.hpp"
 
 #include <openssl/sha.h>
 
@@ -36,6 +37,7 @@ public:
 private:
     FlowTable read_packets(const Capture& capture) {
         FlowTable table;
+        Reassembler reassembler;
         double first = 0, last = 0;
         for (const RawPacket& raw : capture.packets) {
             if (report_.packets++ == 0) first = last = raw.timestamp;
@@ -51,7 +53,19 @@ private:
             if (packet.fragment) report_.fragments++;
             // A receiver throws away packets with a bad checksum. Believing them
             // here would let an attacker show us data the receiver never accepted.
-            if (count_checksums(packet)) table.add(packet);
+            if (!count_checksums(packet)) continue;
+
+            std::optional<RawPacket> whole = reassembler.add(packet);
+            if (whole) {
+                size_t number = packet.number; // the fragment that completed it
+                packet = Packet{};
+                packet.number = number;
+                if (parse_packet(*whole, packet) != ParseStatus::Ok) continue;
+                packet.ip_checksum = Checksum::NotChecked; // we wrote that one ourselves
+                if (!count_checksums(packet)) continue;
+                report_.reassembled++;
+            }
+            table.add(packet);
         }
         report_.duration = last - first;
         if (report_.checksums_invalid > 0)

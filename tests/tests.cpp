@@ -7,6 +7,7 @@
 #include "flow.hpp"
 #include "live_analyzer.hpp"
 #include "packet.hpp"
+#include "reassembly.hpp"
 #include "report.hpp"
 #include "tls.hpp"
 
@@ -102,6 +103,27 @@ Bytes tcp_packet(const Bytes& payload, TcpOptions options = {}) {
 
 RawPacket raw(const Bytes& data, uint32_t link_type = 1) {
     return {1.0, link_type, static_cast<uint32_t>(data.size()), data};
+}
+
+// Cuts the IP packet in an Ethernet frame into fragments of `size` data bytes.
+std::vector<Bytes> split(const Bytes& frame, size_t size) {
+    constexpr size_t kLink = 14, kHeaders = 34;
+    std::vector<Bytes> result;
+    for (size_t at = kHeaders; at < frame.size(); at += size) {
+        size_t end = std::min(at + size, frame.size());
+        Bytes part(frame.begin(), frame.begin() + kHeaders);
+        part.insert(part.end(), frame.begin() + static_cast<long>(at),
+                    frame.begin() + static_cast<long>(end));
+        size_t total = part.size() - kLink, offset = (at - kHeaders) / 8;
+        part[16] = static_cast<uint8_t>(total >> 8);
+        part[17] = static_cast<uint8_t>(total);
+        part[20] = static_cast<uint8_t>((end < frame.size() ? 0x20 : 0) | offset >> 8);
+        part[21] = static_cast<uint8_t>(offset);
+        part[24] = part[25] = 0;
+        set_checksum(part, 24, ones_complement_sum(ByteView(part).subspan(kLink, 20)));
+        result.push_back(part);
+    }
+    return result;
 }
 
 Bytes pcap_file(const std::vector<Bytes>& packets) {
@@ -256,6 +278,60 @@ void test_stream_sequence_wraps() {
     s.add(0, bytes("cd"));
     s.add(0xfffffffe, bytes("ab"));
     CHECK(to_text(s.data()) == "abcd");
+}
+
+void test_reassembly_finds_a_login_hidden_in_fragments() {
+    Bytes login = tcp_packet(bytes("USER bob\r\nPASS secret\r\n"), {.destination_port = 21});
+    std::vector<Bytes> parts = split(login, 32);
+    CHECK(parts.size() == 2);
+    parts.push_back(tcp_packet(bytes("220 FTP\r\n"), {.destination_port = 21, .from_server = true}));
+    std::vector<Bytes> reversed = {parts[1], parts[0], parts[2]};
+    for (const auto& frames : {parts, reversed}) {
+        Report report = analyze(pcap_file(frames));
+        CHECK(report.fragments == 2 && report.reassembled == 1);
+        CHECK(report.checksums_invalid == 0);
+        CHECK(has(report, "CLEARTEXT-LOGIN"));
+        CHECK(report.findings[0].packet == 2); // the fragment that completed it
+    }
+}
+
+void test_reassembly_rejects_tricks() {
+    std::vector<Bytes> parts = split(tcp_packet(Bytes(60, 'x')), 32); // 3 parts
+    auto feed = [](Reassembler& reassembler, const Bytes& frame, double time = 1) {
+        RawPacket r = raw(frame);
+        r.timestamp = time;
+        Packet p;
+        parse_packet(r, p);
+        return reassembler.add(p);
+    };
+    Reassembler repeats;
+    feed(repeats, parts[0]);
+    feed(repeats, parts[0]);
+    feed(repeats, parts[2]);
+    CHECK(feed(repeats, parts[1])); // a repeated fragment does no harm
+
+    Reassembler overlaps;
+    Bytes different = parts[0];
+    different.back() ^= 1;
+    feed(overlaps, parts[0]);
+    CHECK(!feed(overlaps, different) && overlaps.waiting() == 0);
+
+    // The "last" fragment ends before one we already have. Counting bytes alone would
+    // call this complete, although the start of the packet never came.
+    Reassembler short_end;
+    std::vector<Bytes> small = split(tcp_packet(Bytes(12, 'x')), 8); // 4 parts
+    feed(short_end, small[2]);
+    Bytes false_end = small[1];
+    false_end[20] = 0; // clears "more fragments"
+    false_end[24] = false_end[25] = 0;
+    set_checksum(false_end, 24,
+                 ones_complement_sum(ByteView(false_end).subspan(14, 20)));
+    CHECK(!feed(short_end, false_end) && short_end.waiting() == 0);
+
+    Reassembler timeout;
+    feed(timeout, parts[0]);
+    feed(timeout, parts[1]);
+    CHECK(!feed(timeout, parts[2], 100)); // far too late
 }
 
 void test_flow_direction_and_port_reuse() {
@@ -485,7 +561,11 @@ void test_samples() {
     CHECK(starttls.flows.size() == 1 && starttls.flows[0].protocol == "SMTP + TLS 1.2");
     CHECK(!has(starttls, "CLEARTEXT-PROTOCOL"));
 
-    for (const Report* report : {&modern, &legacy, &cleartext, &starttls}) {
+    Report fragments = sample("fragments.pcap");
+    CHECK(fragments.fragments == 3 && fragments.reassembled == 1);
+    CHECK(fragments.flows.size() == 1 && fragments.flows[0].payload_bytes > 3000);
+
+    for (const Report* report : {&modern, &legacy, &cleartext, &starttls, &fragments}) {
         CHECK(report->malformed == 0 && report->checksums_invalid == 0);
         for (const Finding& finding : report->findings) {
             CHECK(!explain(finding.code).why.empty());
@@ -497,7 +577,8 @@ void test_samples() {
 // Packet by packet, the live analyzer must reach the same verdicts as the one that
 // sees the whole file at once.
 void test_live_agrees_with_file_analysis() {
-    for (const char* name : {"modern.pcap", "legacy.pcap", "cleartext.pcap", "starttls.pcapng"}) {
+    for (const char* name : {"modern.pcap", "legacy.pcap", "cleartext.pcap", "starttls.pcapng",
+                             "fragments.pcap"}) {
         LiveAnalyzer live;
         std::multiset<std::string> from_live, from_file;
         double last = 0;
@@ -534,6 +615,8 @@ int main() {
     RUN(test_stream_reorders);
     RUN(test_stream_repeats_and_overlaps);
     RUN(test_stream_sequence_wraps);
+    RUN(test_reassembly_finds_a_login_hidden_in_fragments);
+    RUN(test_reassembly_rejects_tricks);
     RUN(test_flow_direction_and_port_reuse);
     RUN(test_tls_message_split_across_records);
     RUN(test_tls_after_starttls);

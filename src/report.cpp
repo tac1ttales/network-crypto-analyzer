@@ -75,8 +75,9 @@ void print_text(std::ostream& out, const Report& report, Style style) {
     out << std::fixed << std::setprecision(1);
     out << "Capture   " << report.packets << " packets over " << std::setprecision(3) << report.duration << std::setprecision(1) << " s\n"
         << "SHA-256   " << report.sha256 << "\n"
-        << "Skipped   " << report.not_ip << " not IP, " << report.malformed << " malformed, "
-        << report.fragments << " fragments\n"
+        << "Skipped   " << report.not_ip << " not IP, " << report.malformed << " malformed\n"
+        << "Fragments " << report.fragments << ", rebuilt into " << report.reassembled
+        << " packets\n"
         << "Checksums " << report.checksums_valid << " valid, " << report.checksums_offloaded
         << " offloaded, " << report.checksums_invalid << " packets failed\n";
     if (report.damaged) out << "Warning   the file is damaged, so packets are missing\n";
@@ -122,7 +123,7 @@ void print_json(std::ostream& out, const Report& report) {
     out << "{\n  \"sha256\": " << json_string(report.sha256) << ",\n  \"packets\": " << report.packets
         << ",\n  \"duration_seconds\": " << report.duration << ",\n  \"not_ip\": " << report.not_ip
         << ",\n  \"malformed\": " << report.malformed << ",\n  \"fragments\": " << report.fragments
-        << ",\n  \"damaged\": " << (report.damaged ? "true" : "false")
+        << ",\n  \"reassembled\": " << report.reassembled << ",\n  \"damaged\": " << (report.damaged ? "true" : "false")
         << ",\n  \"checksums\": {\"valid\": " << report.checksums_valid
         << ", \"offloaded\": " << report.checksums_offloaded
         << ", \"failed_packets\": " << report.checksums_invalid << "},\n  \"flows\": [";

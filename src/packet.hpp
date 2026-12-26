@@ -4,6 +4,7 @@
 #include "capture.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 
 enum class Transport { None, Tcp, Udp };
@@ -15,6 +16,15 @@ enum class Checksum {
     Offloaded, // left for the network card to fill in, so not an error
 };
 
+// One piece of a packet that was split on the way.
+struct Ipv4Fragment {
+    uint16_t id = 0;
+    uint8_t protocol = 0;
+    size_t offset = 0; // where the piece belongs, in bytes
+    bool more = false; // false for the last piece
+    ByteView header, data;
+};
+
 struct Packet {
     size_t number = 0; // position in the capture from 1, the same as Wireshark's "No."
     double timestamp = 0;
@@ -22,6 +32,7 @@ struct Packet {
     uint16_t source_port = 0, destination_port = 0;
     Transport transport = Transport::None;
     bool fragment = false;
+    std::optional<Ipv4Fragment> ipv4_fragment; // only if captured in full
 
     uint32_t sequence = 0; // TCP only
     bool syn = false, ack = false, fin = false, reset = false;

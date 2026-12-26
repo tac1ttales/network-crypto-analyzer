@@ -119,7 +119,7 @@ ParseStatus parse_ipv4(ByteView data, bool truncated, Packet& packet) {
     size_t header_size = (first & 0x0f) * 4u;
     in.skip(1);
     size_t total_size = in.u16();
-    in.skip(2);
+    uint16_t id = in.u16();
     uint16_t fragment = in.u16();
     in.skip(1);
     uint8_t protocol = in.u8();
@@ -143,6 +143,13 @@ ParseStatus parse_ipv4(ByteView data, bool truncated, Packet& packet) {
 
     constexpr uint16_t kMoreFragments = 0x2000, kOffsetMask = 0x1fff;
     packet.fragment = fragment & (kMoreFragments | kOffsetMask);
+    if (packet.fragment && complete)
+        packet.ipv4_fragment = Ipv4Fragment{id,
+                                            protocol,
+                                            (fragment & kOffsetMask) * size_t{8},
+                                            (fragment & kMoreFragments) != 0,
+                                            data.first(header_size),
+                                            data.subspan(header_size)};
     if (packet.fragment || (protocol != IPPROTO_TCP && protocol != IPPROTO_UDP))
         return ParseStatus::Ok;
     return parse_transport(protocol, addresses, data.subspan(header_size), complete, packet)

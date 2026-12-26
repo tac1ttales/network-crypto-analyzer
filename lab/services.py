@@ -2,6 +2,7 @@
 
   services.py serve <address> <cert> <key>     run the plain text and SMTP servers
   services.py cleartext <address>              log in to each one without encryption
+  services.py fragments <address>              get a DNS answer too big for one packet
   services.py starttls <address>               start in plain SMTP, then upgrade to TLS
 """
 
@@ -57,7 +58,11 @@ class Dns(socketserver.BaseRequestHandler):
     def handle(self):
         query, sock = self.request
         header = query[:2] + struct.pack(">HHHHH", 0x8180, 1, 1, 0, 0)
-        answer = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([10, 77, 0, 1])
+        if query[-4:-2] == b"\0\x10":  # TXT: an answer too big for one Ethernet frame
+            text = (b"\xfa" + b"x" * 250) * 12
+            answer = b"\xc0\x0c" + struct.pack(">HHIH", 16, 1, 60, len(text)) + text
+        else:
+            answer = b"\xc0\x0c" + struct.pack(">HHIH", 1, 1, 60, 4) + bytes([10, 77, 0, 1])
         sock.sendto(header + query[12:] + answer, self.client_address)
 
 
@@ -99,13 +104,21 @@ def talk(address, port, lines, wait_first=True):
             sock.recv(4096)
 
 
-def cleartext(address):
+def ask_dns(address, record_type):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(5)
         name = b"".join(bytes([len(p)]) + p for p in [b"intranet", b"lab", b"test"]) + b"\0"
-        sock.sendto(struct.pack(">HHHHHH", 7, 0x0100, 1, 0, 0, 0) + name + b"\0\1\0\1",
+        sock.sendto(struct.pack(">HHHHHH", 7, 0x0100, 1, 0, 0, 0) + name + struct.pack(">HH", record_type, 1),
                     (address, DNS))
-        sock.recv(512)
+        sock.recv(8192)
+
+
+def fragments(address):
+    ask_dns(address, 16)
+
+
+def cleartext(address):
+    ask_dns(address, 1)
     login = base64.b64encode(b"alice:not-a-real-password").decode()
     talk(address, HTTP, [f"GET /admin HTTP/1.1\r\nHost: intranet.lab.test\r\n"
                          f"Authorization: Basic {login}\r\n"], wait_first=False)
@@ -128,4 +141,5 @@ def starttls(address):
 
 
 if __name__ == "__main__":
-    {"serve": serve, "cleartext": cleartext, "starttls": starttls}[sys.argv[1]](*sys.argv[2:])
+    {"serve": serve, "cleartext": cleartext, "starttls": starttls,
+     "fragments": fragments}[sys.argv[1]](*sys.argv[2:])

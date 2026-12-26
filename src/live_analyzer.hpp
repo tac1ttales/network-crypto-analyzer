@@ -12,6 +12,7 @@
 #include "checks.hpp"
 #include "flow.hpp"
 #include "packet.hpp"
+#include "reassembly.hpp"
 
 #include <cstddef>
 #include <map>
@@ -41,6 +42,9 @@ private:
 
     std::vector<Finding> judge(Flow& flow, double now);
 
+    std::vector<Finding> add_to_flow(const Packet& packet);
+
+    Reassembler reassembler_;
     FlowTable table_;
     std::map<Flow*, State> states_;
     std::set<std::string> reported_; // warnings already given, one per server

@@ -83,8 +83,8 @@ cmake -B build && cmake --build build
 ```
 file: capture.cpp ------+                                                 +-> analyzer.cpp, report.cpp
                         +-> packet.cpp -> flow.cpp -> checks.cpp ---------+
-live: pcap_library.cpp -+   (headers)     (connections)  (tls, cleartext, +-> live_analyzer.cpp, live.cpp
-                                                          certificate)
+live: pcap_library.cpp -+   (headers,     (connections)  (tls, cleartext, +-> live_analyzer.cpp, live.cpp
+                             reassembly)                  certificate)
 ```
 
 - **Untrusted input.** All parsing goes through one bounds-checked reader (`bytes.hpp`), so a
@@ -95,6 +95,8 @@ live: pcap_library.cpp -+   (headers)     (connections)  (tls, cleartext, +-> li
   to TLS. Only the first 64 KB of each connection is kept, so memory stays bounded.
 - **TCP reassembly** handles late, repeated and overlapping segments, and sequence number
   wraparound. Packets with bad checksums are left out, as a real receiver would do.
+- **IP fragments** are put back together, so a login split across fragments is still found.
+  Overlapping fragments, an old trick for fooling security tools, are thrown away.
 - **Checksum offload** is told apart from corruption. When the network card is due to fill in the
   checksum, a capture on the sending machine sees only a partial value.
 
@@ -115,7 +117,7 @@ network with Linux namespaces and runs good and bad servers on it. The accounts 
 - TLS 1.3 encrypts the certificate, so it cannot be checked from a capture. It also hides which
   records belong to the handshake, so the overhead shown is a minimum. The same goes for CBC
   padding.
-- Fragmented IP packets are counted but not put back together. QUIC (HTTP/3) is not decoded.
+- IPv6 fragments are counted but not put back together. QUIC (HTTP/3) is not decoded.
 - Live mode misses a login sent after the first 64 KB of a connection. In very fast bursts it can
   miss packets, and says how many.
 - Live capture on Windows is not covered by the automated tests, which have no Npcap driver.
