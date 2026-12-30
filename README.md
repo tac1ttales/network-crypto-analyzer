@@ -1,7 +1,8 @@
 # Network and Crypto Analyzer
 
-Watches your network traffic live, or reads a saved capture, and tells you in plain English which connections are unencrypted or
-weakly encrypted, which packet to look at in Wireshark, why it matters and how to fix it.
+Watches your network traffic live, or reads a saved capture, and tells you in plain English
+which connections are unencrypted or weakly encrypted, which packet to look at in Wireshark, why
+it matters and how to fix it.
 
 It is made for people learning network security: Wireshark shows you thousands of packets, and
 this points at the ones that matter. It is written in C++20 with its own packet parser. It uses
@@ -95,8 +96,8 @@ live: pcap_library.cpp -+   (headers,     (connections)  (tls, cleartext, +-> li
                              reassembly)                  certificate)
 ```
 
-- **Untrusted input.** All parsing goes through one bounds-checked reader (`bytes.hpp`), so a
-  malformed length field cannot cause an out-of-bounds read. Stream sizes are capped, and text
+- **Untrusted input.** Packet, capture and TLS parsing goes through one bounds-checked reader
+  (`bytes.hpp`), so a wrong length field cannot cause an out-of-bounds read. Stream sizes are capped, and text
   from the capture is cleaned before it reaches the terminal.
 - **Live analysis** judges connections before they are over. Logins are reported at once, but
   "not encrypted" waits two seconds, because mail connections start in plain text and then switch
