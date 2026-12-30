@@ -131,7 +131,3 @@ network with Linux namespaces and runs good and bad servers on it. The accounts 
   miss packets, and says how many.
 - Live capture on Windows is not covered by the automated tests, which have no Npcap driver.
 - A clean report means none of these checks fired. It does not prove that a network is secure.
-
-## Background
-
-This is a rebuild of a college project whose original files were lost.
